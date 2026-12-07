@@ -27,9 +27,18 @@ This repo is a single global `post-checkout` hook that fixes it. Set it up once.
 On every `git worktree add`:
 
 - **Copies** every `.env*` file, and every `.dev.vars*` file (Cloudflare Wrangler's local secrets, including per-environment `.dev.vars.<env>`), from the main repo into the new worktree, preserving directory structure (so `apps/api/.env.local` lands at `apps/api/.env.local` in the worktree, not at the root).
-- **Respects `.gitignore`** — skips dependency directories like `node_modules/`, `dist/`, `.venv/` so you never copy `.env` files belonging to third-party packages.
+- **Respects `.gitignore`** — skips dependency directories like `node_modules/`, `dist/`, `.venv/` so you never copy `.env` or `.dev.vars` files belonging to third-party packages.
 - **Never overwrites** an existing file in the worktree. Re-runs are safe.
 - **Chains to per-repo hooks** — if a repo has its own `.git/hooks/post-checkout` (e.g. git-lfs's hook), it still runs. We don't break LFS, husky, or anything else.
+
+## What gets copied
+
+| Pattern | Typical files | Used by |
+|---|---|---|
+| `.env*` | `.env`, `.env.local`, `.env.development`, `apps/api/.env.local` | Node, Vite, Next.js, Bun, Python dotenv and most tools that read environment files |
+| `.dev.vars*` | `.dev.vars`, `.dev.vars.staging`, `workers/api/.dev.vars` | Cloudflare Wrangler's local secrets for `wrangler dev`, including per-environment files |
+
+Both patterns are found anywhere in the repo outside gitignored directories, and tracked copies (such as `.env.example` or `.dev.vars.example`) are left alone because the worktree already has them.
 
 ## Quick start
 
@@ -43,7 +52,7 @@ That's it. The installer is idempotent — re-running won't hurt anything.
 
 ### Verify it works
 
-Pick any repo that has a `.env` file:
+Pick any repo that has a `.env` or `.dev.vars` file:
 
 ```bash
 cd ~/path/to/some-repo
@@ -67,7 +76,7 @@ git branch -D chore/test-env-copy
 
 ## Why this matters for AI coding agents
 
-Modern coding agents (Claude Code, Codex, Cursor agent mode, Aider, etc.) often work in **isolated git worktrees** so multiple tasks can run in parallel without stepping on each other. But the moment that worktree is missing your `.env`:
+Modern coding agents (Claude Code, Codex, Cursor agent mode, Aider, etc.) often work in **isolated git worktrees** so multiple tasks can run in parallel without stepping on each other. But the moment that worktree is missing your `.env` (or, for Cloudflare Workers, your `.dev.vars`):
 
 - The agent can't run your dev server
 - The agent can't run your tests
@@ -174,9 +183,9 @@ bash -x ~/.git-hooks/post-checkout 0 0 1
 
 The third arg (`1`) tells the hook this is a branch checkout, which is what `git worktree add` triggers.
 
-### "It's copying `.env.example` and that bothers me"
+### "It's copying `.env.example` (or `.dev.vars.example`) and that bothers me"
 
-`.env.example` is usually tracked, so when the worktree is created it already exists from the index, and the hook skips it (you'll see `⊘ Skipped .env.example (already exists)`). If you have an *untracked* `.env.example` and want to exclude it, edit your local copy of `~/.git-hooks/post-checkout` and add `! -name ".env.example"` to the `find` predicate.
+`.env.example` is usually tracked, so when the worktree is created it already exists from the index, and the hook skips it (you'll see `⊘ Skipped .env.example (already exists)`). If you have an *untracked* `.env.example` and want to exclude it, edit your local copy of `~/.git-hooks/post-checkout` and add `! -name ".env.example"` to the `find` predicate. The same applies to `.dev.vars.example`: add `! -name ".dev.vars.example"`.
 
 ## How it works (under the hood)
 
