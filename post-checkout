@@ -4,8 +4,9 @@
 # https://github.com/DaniAkash/worktree-env-copy
 #
 # Behavior:
-#   1. Copy .env* files from the main repo into newly-created worktrees,
-#      preserving directory structure and skipping gitignored locations.
+#   1. Copy .env* and .dev.vars* files (Cloudflare Wrangler's local secrets)
+#      from the main repo into newly-created worktrees, preserving directory
+#      structure and skipping gitignored locations.
 #   2. ALWAYS chain to any per-repo .git/hooks/post-checkout, since
 #      `core.hooksPath` REPLACES per-repo hooks rather than stacking. The
 #      chain must run even if our env-copy errors out, because tools like
@@ -19,7 +20,7 @@
 GIT_COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null)
 
 # ---------------------------------------------------------------------------
-# .env auto-copy -- only for branch checkouts inside a worktree.
+# .env* and .dev.vars* auto-copy -- only for branch checkouts inside a worktree.
 # Wrapped in `{ ...; } || true` so any failure here NEVER skips the per-repo
 # hook chain that follows.
 # ---------------------------------------------------------------------------
@@ -48,9 +49,20 @@ GIT_COMMON_DIR=$(git rev-parse --git-common-dir 2>/dev/null)
                 done
             )
 
-            find "$MAIN_REPO" \( "${prune_args[@]}" \) -o -name ".env*" -type f -print | while read -r envfile; do
+            find "$MAIN_REPO" \( "${prune_args[@]}" \) -o \( -name ".env*" -o -name ".dev.vars*" \) -type f -print | while read -r envfile; do
                 relpath="${envfile#$MAIN_REPO/}"
                 target="$CURRENT_DIR/$relpath"
+                # Committed files (e.g. .env.example) come from the branch itself, never from the main checkout.
+                if git -C "$MAIN_REPO" ls-files --error-unmatch -- "$relpath" >/dev/null 2>&1; then
+                    echo "  ⊘ Skipped $relpath (tracked by git)"
+                    continue
+                fi
+                # The prune list above stops at depth 3, so check the file's folder too: an ignored folder
+                # at any depth (e.g. a deep node_modules/) is skipped. The file itself is usually ignored on purpose.
+                reldir="$(dirname "$relpath")"
+                if [ "$reldir" != "." ] && git -C "$MAIN_REPO" check-ignore -q -- "$reldir/" 2>/dev/null; then
+                    continue
+                fi
                 if [ -f "$target" ]; then
                     echo "  ⊘ Skipped $relpath (already exists)"
                     continue
