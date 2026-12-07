@@ -1,6 +1,6 @@
 # worktree-env-copy
 
-**Auto-copy `.env*` files to new git worktrees.** A one-script global git hook that runs every time you (or your AI coding agent) creates a worktree.
+**Auto-copy `.env*` and `.dev.vars*` files to new git worktrees.** A one-script global git hook that runs every time you (or your AI coding agent) creates a worktree.
 
 ```text
 $ git worktree add ../wt-feature-x -b feature-x
@@ -9,6 +9,7 @@ HEAD is now at 1302744 chore: update readme
 📋 Worktree detected: /Users/you/repo/wt-feature-x
   ✓ Copied .env
   ✓ Copied apps/api/.env.local
+  ✓ Copied workers/api/.dev.vars
   ⊘ Skipped .env.example (already exists)
 ✅ Environment files synced!
 ```
@@ -17,7 +18,7 @@ HEAD is now at 1302744 chore: update readme
 
 ## Why this exists
 
-`git worktree add` doesn't copy untracked files. `.env*` files are untracked by design — they hold secrets — so every new worktree is **dead on arrival** until you manually copy them over. This is annoying when you do it by hand. It becomes a real bottleneck when **AI coding agents spin up worktrees on demand**: Claude Code, Codex, Cursor's agent mode, Aider, and others routinely create worktrees, and every one of them lands without env files.
+`git worktree add` doesn't copy untracked files. `.env*` files (and Cloudflare Wrangler's `.dev.vars*`) are untracked by design — they hold secrets — so every new worktree is **dead on arrival** until you manually copy them over. This is annoying when you do it by hand. It becomes a real bottleneck when **AI coding agents spin up worktrees on demand**: Claude Code, Codex, Cursor's agent mode, Aider, and others routinely create worktrees, and every one of them lands without env files.
 
 This repo is a single global `post-checkout` hook that fixes it. Set it up once. Works for every repo on your machine. Works no matter who creates the worktree — you, an agent, an IDE, a CI script.
 
@@ -25,7 +26,7 @@ This repo is a single global `post-checkout` hook that fixes it. Set it up once.
 
 On every `git worktree add`:
 
-- **Copies** every `.env*` file from the main repo into the new worktree, preserving directory structure (so `apps/api/.env.local` lands at `apps/api/.env.local` in the worktree, not at the root).
+- **Copies** every `.env*` file, and every `.dev.vars*` file (Cloudflare Wrangler's local secrets, including per-environment `.dev.vars.<env>`), from the main repo into the new worktree, preserving directory structure (so `apps/api/.env.local` lands at `apps/api/.env.local` in the worktree, not at the root).
 - **Respects `.gitignore`** — skips dependency directories like `node_modules/`, `dist/`, `.venv/` so you never copy `.env` files belonging to third-party packages.
 - **Never overwrites** an existing file in the worktree. Re-runs are safe.
 - **Chains to per-repo hooks** — if a repo has its own `.git/hooks/post-checkout` (e.g. git-lfs's hook), it still runs. We don't break LFS, husky, or anything else.
@@ -151,13 +152,13 @@ ls -la ~/.git-hooks/post-checkout
 
 If not, `chmod +x ~/.git-hooks/post-checkout`.
 
-### "Hook runs but no `.env*` files appear"
+### "Hook runs but no `.env*` or `.dev.vars*` files appear"
 
-Confirm the source repo actually has `.env*` files outside `node_modules`:
+Confirm the source repo actually has `.env*` or `.dev.vars*` files outside `node_modules`:
 
 ```bash
 cd /path/to/main-repo
-find . -name ".env*" -not -path "./.git/*" -not -path "./node_modules/*"
+find . \( -name ".env*" -o -name ".dev.vars*" \) -not -path "./.git/*" -not -path "./node_modules/*"
 ```
 
 If the only matches are inside gitignored directories, the hook (correctly) skips them.
@@ -189,7 +190,7 @@ Inside a worktree, `git rev-parse --git-dir` returns `.git/worktrees/<name>`. It
 
 ### Pruning gitignored dirs via `git check-ignore`
 
-Instead of finding all `.env*` and then filtering, the hook walks two levels deep, asks git which of those directories are ignored, and adds them as `find` `-prune` arguments upfront. This is faster (no traversing `node_modules/` with thousands of files) and uses each repo's actual `.gitignore` instead of a hardcoded blocklist.
+Instead of finding all `.env*` and `.dev.vars*` files and then filtering, the hook walks two levels deep, asks git which of those directories are ignored, and adds them as `find` `-prune` arguments upfront. This is faster (no traversing `node_modules/` with thousands of files) and uses each repo's actual `.gitignore` instead of a hardcoded blocklist.
 
 ### Self-reference guard
 
