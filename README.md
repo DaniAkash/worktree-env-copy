@@ -28,6 +28,7 @@ On every `git worktree add`:
 
 - **Copies** every `.env*` file, and every `.dev.vars*` file (Cloudflare Wrangler's local secrets, including per-environment `.dev.vars.<env>`), from the main repo into the new worktree, preserving directory structure (so `apps/api/.env.local` lands at `apps/api/.env.local` in the worktree, not at the root).
 - **Respects `.gitignore`** — skips dependency directories like `node_modules/`, `dist/`, `.venv/` so you never copy `.env` or `.dev.vars` files belonging to third-party packages.
+- **Skips files committed to git**, such as `.env.example` or `.dev.vars.example`: those come from the branch itself, so a worktree on a branch without them never gets a copy from your main checkout.
 - **Never overwrites** an existing file in the worktree. Re-runs are safe.
 - **Chains to per-repo hooks** — if a repo has its own `.git/hooks/post-checkout` (e.g. git-lfs's hook), it still runs. We don't break LFS, husky, or anything else.
 
@@ -38,7 +39,7 @@ On every `git worktree add`:
 | `.env*` | `.env`, `.env.local`, `.env.development`, `apps/api/.env.local` | Node, Vite, Next.js, Bun, Python dotenv and most tools that read environment files |
 | `.dev.vars*` | `.dev.vars`, `.dev.vars.staging`, `workers/api/.dev.vars` | Cloudflare Wrangler's local secrets for `wrangler dev`, including per-environment files |
 
-Both patterns are found anywhere in the repo outside gitignored directories, and tracked copies (such as `.env.example` or `.dev.vars.example`) are left alone because the worktree already has them.
+Both patterns are found anywhere in the repo, except inside gitignored directories at any depth (such as a nested `node_modules/`). Files committed to git, such as `.env.example` or `.dev.vars.example`, are never copied.
 
 ## Quick start
 
@@ -183,11 +184,9 @@ bash -x ~/.git-hooks/post-checkout 0 0 1
 
 The third arg (`1`) tells the hook this is a branch checkout, which is what `git worktree add` triggers.
 
-### "It's copying `.env.example` (or `.dev.vars.example`) and that bothers me"
+### "Is it copying `.env.example` or `.dev.vars.example`?"
 
-`.env.example` is usually tracked, so when the worktree is created it already exists from the index, and the hook skips it (you'll see `⊘ Skipped .env.example (already exists)`). If you have an *untracked* `.env.example` and want to exclude it, edit your local copy of `~/.git-hooks/post-checkout` and add `! -name ".env.example"` to the `find` predicate. The same applies to `.dev.vars.example`: add `! -name ".dev.vars.example"`.
-
-## How it works (under the hood)
+No. Files committed to git are always skipped (you'll see `⊘ Skipped .env.example (tracked by git)`), whether or not the new worktree's branch has them. Only untracked files are copied. If you have an *untracked* example file and want to exclude it too, edit your local copy of `~/.git-hooks/post-checkout` and add `! -name ".env.example"` (or `! -name ".dev.vars.example"`) to the `find` predicate.
 
 ### `--git-common-dir`, not `--git-dir`
 
@@ -199,7 +198,7 @@ Inside a worktree, `git rev-parse --git-dir` returns `.git/worktrees/<name>`. It
 
 ### Pruning gitignored dirs via `git check-ignore`
 
-Instead of finding all `.env*` and `.dev.vars*` files and then filtering, the hook walks two levels deep, asks git which of those directories are ignored, and adds them as `find` `-prune` arguments upfront. This is faster (no traversing `node_modules/` with thousands of files) and uses each repo's actual `.gitignore` instead of a hardcoded blocklist.
+Instead of finding all `.env*` and `.dev.vars*` files and then filtering, the hook walks two levels deep, asks git which of those directories are ignored, and adds them as `find` `-prune` arguments upfront. This is faster (no traversing `node_modules/` with thousands of files) and uses each repo's actual `.gitignore` instead of a hardcoded blocklist. Each candidate file is then checked twice more: its folder must not be gitignored (which catches ignored folders deeper than the prune list reaches), and the file must not be tracked by git.
 
 ### Self-reference guard
 
@@ -209,7 +208,7 @@ The chain check is `[ "$PER_REPO_HOOK" != "$0" ]` — paranoia for the case wher
 
 - **Machine-global**. This sets `core.hooksPath` for your entire git installation, not per-repo. That's intentional — it's what makes the hook fire for tools that bypass your shell. But you should know.
 - **Bash 3.2 compatible**. Tested on the macOS system bash. No bash 4+ features used.
-- **`maxdepth 3` for prune discovery**. Gitignored directories deeper than 3 levels won't be pruned and `find` will descend into them. In practice this only matters for unusual nested monorepos and the cost is small.
+- **`maxdepth 3` for prune discovery**. Gitignored directories deeper than 3 levels aren't pruned, so `find` still walks into them (a small speed cost in unusual nested monorepos), but nothing inside them is copied: each file's folder is checked with `git check-ignore`.
 - **No Windows support**. Bash hook + POSIX paths. PRs welcome.
 
 ## Credits
